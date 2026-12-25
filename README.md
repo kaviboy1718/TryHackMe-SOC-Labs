@@ -3872,3 +3872,81 @@ Wrote and tested custom rules in `~/Desktop/Task-Exercises/Exercise-Files/TASK-9
 * Snort operates in three core modes: **Sniffer (`-v`, `-d`, `-e`, `-X`)**, **Packet Logger (`-l`, `-K ASCII`)**, and **IDS/IPS (`-c`, `-A`)**, plus offline **PCAP analysis (`-r`, `--pcap-list`)**.
 * Always validate rule and configuration syntax with `-T` before deploying Snort.
 * When modifying existing rules, increment `rev:` and keep `sid:` unique across active rules.
+
+
+
+# TryHackMe — Detecting Web Attacks Walkthrough
+
+## Overview
+Hands-on investigation of web attack artifacts using **Apache access log analysis** and **Wireshark PCAP inspection** (`traffic.pcap`), covering directory enumeration, credential brute-forcing, HTTP redirects, and SQL injection database extraction.
+
+* **Attacker IP:** `192.168.1.10`
+* **Target / Server IP:** `192.168.1.9` (Apache/2.4.52 Ubuntu)
+* **Capture / Log Timestamp Window:** `20/Aug/2025 07:37:38` – `07:38:20 UTC`
+* **Tools Used:** Terminal (`cat`), Wireshark
+
+---
+
+## 1. Web Log Triage — Enumeration & Brute-Force (`access.log`)
+Inspecting `access.log` on the Desktop immediately surfaces two automated attack patterns originating from `192.168.1.10`:
+
+* **Directory / Endpoint Fuzzing:** Rapid `GET` requests to paths such as `/login.php`, `/social`, `/images`, `/manage`, `/corporate`, `/company`, `/files`, `/home`, `/catalog`, `/products`, `/features`, `/jobs`, and `/adminpanel` using the **`FFUF v2.1.0`** User-Agent (mix of `200` and `404` responses).
+* **Credential Brute-Forcing:** High-volume `GET` / login attempts targeting `/login.php` with **`Mozilla/5.0 (Hydra)`** (`200` status, `403` bytes).
+
+![Apache access.log showing FFUF and Hydra traffic](assets/1.1.jpg)
+
+---
+
+## 2. Packet Capture Triage — SYN Burst & Redirect Filtering (`traffic.pcap`)
+Opening `traffic.pcap` in Wireshark correlates the log activity with network-level behavior:
+
+* **TCP SYN Burst:** Frames `1–13` show rapid outbound `TCP [SYN]` packets from `192.168.1.10` (ephemeral ports `35174`, `35172`, `35190`, etc.) to `192.168.1.9:80`, followed by `[SYN, ACK]` and `[ACK]` handshakes.
+* **Redirect Filtering:** Applying the display filter `http.response.code == 302` isolates **Frame 327** (`192.168.1.9` → `192.168.1.10`, `HTTP/1.1 302 Found`).
+
+![Wireshark SYN burst in traffic.pcap]
+<img width="1366" height="647" alt="2 1" src="https://github.com/user-attachments/assets/e75e4793-47c3-4fd3-8f92-3b70c8114455" />
+
+![Wireshark filter for HTTP 302 responses]
+<img width="1366" height="647" alt="2 2" src="https://github.com/user-attachments/assets/d24c9522-2698-4bff-b0b8-f6feb0bdeb6b" />
+
+---
+
+## 3. Brute-Force Credential & Session Analysis (Streams 32 / Frames 316 & 327)
+Drilling into the login exchange confirms a successful authentication redirect:
+
+* **Response (Frame 327):** Returns `HTTP/1.1 302 Found` with `Location: /account`, referencing **`Request in frame: 316`** (`http://192.168.1.9/login.php`).
+* **Request (Frame 316):** `POST /login.php HTTP/1.0` (`application/x-www-form-urlencoded`) from `192.168.1.10:33994` using `Mozilla/5.0 (Hydra)` and `PHPSESSID=o137k6rt2ivjj8tddthlclfckc7`.
+  * **Username:** `admin`
+  * **Password:** `astrongpassword123`
+* **HTTP Stream (`tcp.stream eq 32`):** Confirms the full cleartext `POST` body (`username=admin&password=astrongpassword123`) followed by the `302 Found` redirect to `/account`.
+
+![Wireshark Frame 327 response details]
+<img width="1366" height="647" alt="2 3" src="https://github.com/user-attachments/assets/310f2b06-d86e-41d7-ba7b-78945790c846" />
+
+![Wireshark Frame 316 POST credentials]
+<img width="1365" height="646" alt="2 4" src="https://github.com/user-attachments/assets/2c2aa72c-2ebb-492d-81b1-057760bd28f2" />
+
+![Wireshark Follow HTTP Stream 32]
+<img width="1366" height="647" alt="2 5" src="https://github.com/user-attachments/assets/65fe21b5-3e18-4d5e-9091-e4894db67884" />
+
+---
+
+## 4. SQL Injection & Database Exposure (Stream 44)
+Following **`tcp.stream eq 44`** reveals a `200 OK` (`gzip`) response on the **Change Username / Search Users** page:
+
+* **Vulnerable Query Reflected in Debug Output:**
+  ```sql
+  SELECT id, username, email FROM users WHERE username LIKE '%%' OR '1'='1%'
+  ```
+* **Exposed Records:** Dumps rows for `alice`, `bob`, `admin`, and `flag` (note: redact or handle lab flags according to your repo/writeup rules before publishing publicly).
+
+![Wireshark Follow HTTP Stream 44 SQLi debug output]
+<img width="1366" height="647" alt="2 6" src="https://github.com/user-attachments/assets/f32f5776-a08b-4516-a67d-2ed23a523408" />
+
+---
+
+## Key Takeaways & Defensive Recommendations
+* **Disable Verbose SQL / Debug Output:** Never echo raw SQL queries or database rows in production HTTP responses.
+* **Use Parameterized Queries:** Replace string-concatenated `LIKE` clauses with prepared statements and strict input validation.
+* **Enforce HTTPS & Strong Auth Controls:** Cleartext `HTTP/1.0` `POST` traffic exposes credentials and session cookies; pair TLS with rate limiting, MFA, and account lockouts against Hydra/FFUF bursts.
+* **Alerting & Log Monitoring:** Baseline `404` spikes per source IP and anomalous User-Agents (`FFUF`, `Hydra`) in SIEM/IDS rules.
