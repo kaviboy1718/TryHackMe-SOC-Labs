@@ -3580,3 +3580,295 @@ This repository documents a SOC analyst investigation of a Man-in-the-Middle (Mi
 
 ##  Room Completion
 ![TryHackMe Room Completed]<img width="1365" height="645" alt="4" src="https://github.com/user-attachments/assets/0bac0684-e79e-4580-8aed-c2805c998b22" />
+
+
+
+# TryHackMe — Snort (IDS/IPS) Complete Walkthrough
+
+## Overview
+This repository documents my hands-on walkthrough of the **TryHackMe Snort** room (`https://tryhackme.com/room/snort`). Snort is an open-source, rule-based Network Intrusion Detection and Prevention System (NIDS/NIPS) capable of live packet sniffing, packet logging, protocol analysis, PCAP investigation, and real-time alerting.
+
+* **Snort Version:** `2.9.7.0 GRE (Build 149)`
+* **Lab Environment:** Ubuntu VM (`~/Desktop/Task-Exercises`)
+* **Tools Used:** `snort`, `traffic-generator.sh`, `nano`, `gedit`, `ps`, `cat`, `chown`
+
+---
+
+## Task 2: Interactive Material & VM Setup
+* Launched the lab environment and verified the exercise folder at `~/Desktop/Task-Exercises`.
+* Ran `sudo ./traffic-generator.sh` to preview the traffic menu used throughout the lab (ICMP, HTTP, TASK-6, TASK-7, and TASK-10 IPS exercises).
+* Executed `sudo ./.easy.sh`, returning `Too Easy!`.
+
+![Traffic Generator Menu]
+<img width="794" height="613" alt="1 1" src="https://github.com/user-attachments/assets/9094700b-4ecf-4a1f-8a08-dd64b58944bd" />
+
+![Easy Script Output]
+<img width="790" height="607" alt="1 2" src="https://github.com/user-attachments/assets/e37cf608-cad1-4c2a-8891-3e3d73b1347c" />
+
+---
+
+## Task 4: First Interaction with Snort
+* Verified the installed Snort version and build number:
+  ```bash
+  snort -V
+  ```
+  * **Output:** Snort `2.9.7.0 GRE (Build 149)` with `libpcap 1.9.1`, `PCRE 8.39`, and `ZLIB 1.2.11`.
+* Validated the default Snort configuration file in **Test Mode (`-T`)**:
+  ```bash
+  sudo snort -c /etc/snort/snort.conf -T
+  ```
+  * `-c` specifies the configuration file path.
+  * `-T` tests configuration syntax and preprocessors without starting live capture.
+  * **Result:** `Snort successfully validated the configuration!`
+
+![Snort Version]
+<img width="790" height="612" alt="2 1" src="https://github.com/user-attachments/assets/51cb8ff1-ccf5-4fe5-8e05-b57dbaeb43af" />
+
+![Snort Config Test Start]
+<img width="791" height="612" alt="2 2" src="https://github.com/user-attachments/assets/3bb68d29-2310-4893-84ff-ac700f39cf05" />
+
+![Snort Config Test Success]
+<img width="790" height="612" alt="2 3" src="https://github.com/user-attachments/assets/fd39e926-1d61-41a9-89a5-2d9d9f95cdbf" />
+
+---
+
+## Task 5: Operation Mode 1 — Sniffer Mode
+Used Snort as a real-time packet sniffer while generating live traffic with `sudo ./traffic-generator.sh`.
+
+| Flag | Purpose |
+| :--- | :--- |
+| `-v` | Verbose mode — prints TCP/IP packet headers to the console |
+| `-d` | Dump mode — displays application-layer payload data |
+| `-e` | Link-layer mode — displays Ethernet/data-link headers |
+| `-X` | Full packet dump — displays raw hex and ASCII payload bytes |
+
+* Ran `sudo snort -v` and captured live **ICMP Echo Request/Reply** traffic (`192.168.175.129` ↔ `142.250.187.110` and `172.67.27.10`).
+* Reviewed protocol breakdown statistics after stopping Snort (`Ctrl+C`), including total packets processed, IPv4 discards, and bad checksum counts (`16896`, `5786`, `6502` at `151 pkts/sec`, `7461`, and `4419` across test runs).
+* Used `sudo snort -X` to inspect full hex and ASCII payloads of TCP port 80 traffic (`10.48.179.187:80 -> 10.48.118.230:53134`).
+
+![Traffic Generator Terminal]
+<img width="997" height="611" alt="3 1" src="https://github.com/user-attachments/assets/01b1cb10-fb3a-49d7-8291-994e6b8ae56e" />
+
+![Traffic Generator Menu]
+<img width="993" height="610" alt="3 2" src="https://github.com/user-attachments/assets/c9489945-75ec-4936-b1e6-7fd7bb6c45d8" />
+
+![Snort Verbose Start]
+<img width="995" height="609" alt="3 3" src="https://github.com/user-attachments/assets/e6e5ae8c-95e4-4772-9935-62bfe7c13048" />
+
+![ICMP Traffic Capture]
+<img width="997" height="602" alt="3 4" src="https://github.com/user-attachments/assets/339833b2-b488-420c-a589-4e4879ddc6b4" />
+
+![Snort Summary 16896]
+<img width="998" height="612" alt="3 5" src="https://github.com/user-attachments/assets/bd72f689-5974-47a3-9499-16adcdede0c4" />
+
+![Snort Full Dump -X]
+<img width="996" height="609" alt="3 14" src="https://github.com/user-attachments/assets/d56335dc-d1a1-4a8a-97a7-055ace25c86c" />
+
+---
+
+## Task 6: Operation Mode 2 — Packet Logger Mode
+Logged captured network traffic to disk in human-readable **ASCII** format inside the current directory:
+
+```bash
+sudo snort -dev -K ASCII -l .
+```
+
+| Flag | Purpose |
+| :--- | :--- |
+| `-dev` | Combines `-d` (payload), `-e` (link-layer header), and `-v` (verbose) |
+| `-K ASCII` | Saves captured packets as readable ASCII text files instead of binary pcap |
+| `-l .` | Sets the log output directory to the current folder |
+
+### Findings from Logged Directories & `snort.log.1640048004`
+1. **Log File Ownership:** Because Snort ran with `sudo`, generated IP directories (e.g., `145.254.160.237`) were owned by `root`. Reassigned ownership to access them:
+   ```bash
+   sudo chown ubuntu -R 145.254.160.237
+   cd 145.254.160.237 && ls
+   ```
+   * **Sessions Found:** `TCP:3371-80`, `TCP:3372-80`, and **`UDP:3009-53`** (source port connecting to DNS port 53 is **`3009`**).
+2. **Reading First 10 Packets:**
+   ```bash
+   snort -r snort.log.1640048004 -n 10
+   ```
+   * **4th Packet IP ID / Traffic:** `145.254.160.237:3372` ↔ `65.208.228.223:80` (TCP).
+3. **Inspecting Payloads with `-X`:**
+   ```bash
+   snort -r snort.log.1640048004 -n 4 -X
+   snort -r snort.log.1640048004 -n 8 -X
+   ```
+   * Packet 4 revealed an HTTP request with `Referer: http://www.ethereal.com/development.html`.
+   * Packet 8 revealed `Ack: 0x38AFFFF3` and HTML body content (`search.html`, `topformtext`).
+4. **Filtering with BPF (Berkeley Packet Filter):**
+   ```bash
+   snort -r snort.log.1640048004 "tcp and port 80"
+   ```
+   * **Total Matching Packets:** **`41`**
+
+![Snort ASCII Logging]
+<img width="995" height="616" alt="4 2" src="https://github.com/user-attachments/assets/33d738c0-9486-4161-bb7e-255809189b5d" />
+
+![Log Directories]
+<img width="995" height="608" alt="4 3" src="https://github.com/user-attachments/assets/4972fba9-9b1c-4567-9252-2aec2d72d706" />
+
+![Chown and Session Files]
+<img width="993" height="615" alt="4 4" src="https://github.com/user-attachments/assets/ad39d0e5-13b3-41b5-80b0-9fad5ab2c852" />
+
+![Read Log -n 10]
+<img width="994" height="608" alt="4 6" src="https://github.com/user-attachments/assets/0ed93c60-02b4-489d-9f31-ec8b2f07e083" />
+
+![Read Log -n 4 -X]
+<img width="994" height="613" alt="4 8" src="https://github.com/user-attachments/assets/e276d850-078a-4029-b2fd-eca7ae7c6f9c" />
+
+![Read Log -n 8 -X]
+<img width="995" height="615" alt="4 11" src="https://github.com/user-attachments/assets/820ad4ff-50d5-45be-995d-7362c88409dd" />
+
+![BPF Filter TCP Port 80]
+<img width="996" height="614" alt="4 12" src="https://github.com/user-attachments/assets/0c77b9f3-eba0-4783-b5ac-b6f1b97699d0" />
+
+![BPF Filter Total 41]
+<img width="995" height="611" alt="4 13" src="https://github.com/user-attachments/assets/4ee4282a-4981-4035-8c25-a81c45b81ea1" />
+
+---
+
+## Task 7: Operation Mode 3 — IDS/IPS Mode
+Configured a basic detection rule in `/etc/snort/rules/local.rules` to trigger on any ICMP packet:
+
+```text
+alert icmp any any -> any any (msg: "ICMP Packet Found"; sid:1000001; rev:1;)
+```
+
+### Modes Tested
+* **Disable Logging (`-N`):**
+  ```bash
+  sudo snort -c /etc/snort/snort.conf -N
+  ```
+* **Daemon / Background Mode (`-D`):**
+  ```bash
+  sudo snort -c /etc/snort/snort.conf -D
+  ps -ef | grep snort
+  ```
+  * Verified Snort running as a background daemon (`PID 1723`).
+* **Alert Modes (`-A`):**
+  * `-A console` — Prints fast-style alerts directly to the terminal in real time.
+  * `-A cmg` — Prints alert headers plus payload in hex/ASCII format.
+  * `-A fast` — Logs timestamp, alert message, IPs, and ports to the `alert` file.
+  * `-A full` — Logs full alert details including packet headers to the `alert` file.
+  * `-A none` — Suppresses alert output.
+
+### TASK-7 Exercise (HTTP Inspect Preprocessor)
+```bash
+sudo snort -c /etc/snort/snort.conf -A full -l .
+```
+* **Total Packets Processed:** `834`
+* **Detected HTTP `GET` Methods:** **`2`**
+* **HTTP Response Gzip Packets Extracted:** `1` (`1272.00` compressed → `3608.00` decompressed bytes)
+
+![Local Rule ICMP]
+<img width="994" height="611" alt="5 2" src="https://github.com/user-attachments/assets/887064c3-a435-4c68-bcf2-1e6ca31c4b6f" />
+
+![Daemon Mode]
+<img width="996" height="612" alt="5 5" src="https://github.com/user-attachments/assets/aea6376f-2627-4ead-a9db-1e9042e8f219" />
+
+![PS Grep Snort]
+<img width="993" height="610" alt="5 6" src="https://github.com/user-attachments/assets/88ead45a-4b9b-4b15-83ac-c607b74538e7" />
+
+![Alert Mode Console]
+<img width="993" height="613" alt="5 7" src="https://github.com/user-attachments/assets/08540582-d836-4c19-ab58-19c26c3c9400" />
+
+![Alert Mode CMG]
+<img width="989" height="609" alt="5 11" src="https://github.com/user-attachments/assets/23fb462d-c74e-4a88-9036-fd11b9a66d93" />
+
+![Alert Mode Fast]
+<img width="994" height="612" alt="5 13" src="https://github.com/user-attachments/assets/508e153a-9b86-4449-b2dc-e3d6f4ea2f3e" />
+
+![Alert Mode Full]
+<img width="994" height="611" alt="5 15" src="https://github.com/user-attachments/assets/8f707366-1720-4d72-a7e4-10a27f5c192e" />
+
+![Alert Mode None]
+<img width="992" height="612" alt="5 17" src="https://github.com/user-attachments/assets/276edfe0-4205-44ba-b778-a0719dbefe83" />
+
+![TASK-7 HTTP Inspect Stats]
+<img width="998" height="647" alt="5 22" src="https://github.com/user-attachments/assets/46570fe8-ec3e-42b2-bcf3-5996f7b69978" />
+
+---
+
+## Task 8: Operation Mode 4 — PCAP Investigation
+Used Snort's `-r` (single PCAP) and `--pcap-list` (multiple PCAPs) options to investigate recorded captures inside `~/Desktop/Task-Exercises/Exercise-Files/TASK-8`.
+
+| Command | PCAP(s) | Total Packets | Alerts Generated |
+| :--- | :--- | :---: | :---: |
+| `sudo snort -c /etc/snort/snort.conf -A full -l . -r mx-1.pcap` | `mx-1.pcap` | `115` | `68` (with `snortv2.conf`) |
+| `sudo snort -c /etc/snort/snort.conf -A full -l . -r mx-2.pcap` | `mx-2.pcap` | `230` | `340` |
+| `sudo snort -c /etc/snort/snort.conf -A full -l . --pcap-list="mx-2.pcap mx-3.pcap"` | `mx-2.pcap`, `mx-3.pcap` | `690` | `1020` |
+
+![MX-1 Snort Command]
+<img width="994" height="607" alt="6 1" src="https://github.com/user-attachments/assets/36077ee2-da86-428b-9c8b-f50f9c8e157a" />
+
+![MX-1 HTTP Inspect]
+<img width="991" height="609" alt="6 3" src="https://github.com/user-attachments/assets/0e067f7a-6288-4e8c-bcf0-388a1ffaa117" />
+
+![MX-1 Snortv2 Alerts]
+<img width="996" height="610" alt="6 5" src="https://github.com/user-attachments/assets/b3aecf87-563d-4ef8-a8db-487b6772fea0" />
+
+![MX-2 Alerts]
+<img width="995" height="612" alt="6 7" src="https://github.com/user-attachments/assets/2f0a037c-0b79-416b-b7fc-e284f4cfbcaf" />
+
+![Multi-PCAP List]
+<img width="994" height="609" alt="6 9" src="https://github.com/user-attachments/assets/7741b238-2425-4372-9a3a-76ee73b5bddf" />
+
+![Multi-PCAP Alerts]
+<img width="993" height="611" alt="6 10" src="https://github.com/user-attachments/assets/60552c70-cba8-4a6a-a227-dec9e620904b" />
+
+---
+
+## Task 9: Snort Rule Structure & Custom Detection
+Wrote and tested custom rules in `~/Desktop/Task-Exercises/Exercise-Files/TASK-9/local.rules` against `task9.pcap` (`3900` total packets).
+
+### Rule Anatomy
+```text
+<action> <protocol> <src_ip> <src_port> <direction> <dst_ip> <dst_port> (<options>)
+```
+* **Action:** `alert`
+* **Direction:** `<>` (bidirectional)
+* **SID Ranges:** `1–99` (internal), `100–999,999` (official packages), `1,000,000+` (custom user rules)
+* **Revision (`rev`):** Must be incremented whenever an existing rule is modified.
+
+### Custom Rules & Results
+
+| # | Goal | Rule Written | Packets / Alerts | Finding |
+| :--- | :--- | :--- | :---: | :--- |
+| 1 | Filter IP ID `35369` | `alert icmp any any <> any any (msg:"ICMP ID TEST";id:35369;sid:1000003;rev:1;)` | `1` | `192.168.121.2 -> 192.168.120.1` — **`TIMESTAMP REQUEST`** (ICMP Type 13) |
+| 2 | Filter TCP `SYN` flag | `alert tcp any any <> any any (msg: "SYN FLAG TEST"; flags:S; sid: 100001; rev:1;)` | `1` | 1 packet matched (`0.026%`) |
+| 3 | Filter TCP `PSH+ACK` flags | `alert tcp any any <> any any (msg: "PUSH_ACK FLAG TEST"; flags:P,A; sid: 100004; rev:1;)` | `216` | 216 packets matched (`5.538%`) |
+| 4 | Filter same src & dst IP (UDP) | `alert udp any any <> any any (msg: "SAME-IP TEST"; sameip; sid: 100001; rev:1;)` | `7` | 7 UDP packets matched (`0.179%`) |
+
+![IP ID Rules]
+<img width="997" height="609" alt="7 5" src="https://github.com/user-attachments/assets/355fb0bc-b163-4f77-acca-20a2e7dfaf50" />
+
+![ICMP Alert Output]
+<img width="994" height="609" alt="7 6" src="https://github.com/user-attachments/assets/3ce9a1c3-7829-4aea-a2b8-124e9326d4de" />
+
+![SYN Flag Rule]
+<img width="995" height="614" alt="7 7" src="https://github.com/user-attachments/assets/17293946-1d3b-4455-a6f4-856893985a41" />
+
+![SYN Flag Alerts]
+<img width="991" height="614" alt="7 8" src="https://github.com/user-attachments/assets/96818f21-31c7-42a7-9e1d-a325dffd5172" />
+
+![PSH+ACK Rule]
+<img width="994" height="613" alt="7 9" src="https://github.com/user-attachments/assets/ebed435d-7bb6-4b13-8f4a-c919eb50d363" />
+
+![PSH+ACK Alerts]
+<img width="995" height="614" alt="7 10" src="https://github.com/user-attachments/assets/00304f43-7821-485a-979a-e10b780ec1db" />
+
+![SAME-IP Rule]
+<img width="993" height="612" alt="7 11" src="https://github.com/user-attachments/assets/654d2539-75e7-42e4-930b-ed39c785a181" />
+
+![SAME-IP Alerts]
+<img width="994" height="615" alt="7 12" src="https://github.com/user-attachments/assets/5e3de1f7-815f-465f-bb55-501ceded2ecb" />
+
+---
+
+## Key Takeaways
+* Snort operates in three core modes: **Sniffer (`-v`, `-d`, `-e`, `-X`)**, **Packet Logger (`-l`, `-K ASCII`)**, and **IDS/IPS (`-c`, `-A`)**, plus offline **PCAP analysis (`-r`, `--pcap-list`)**.
+* Always validate rule and configuration syntax with `-T` before deploying Snort.
+* When modifying existing rules, increment `rev:` and keep `sid:` unique across active rules.
