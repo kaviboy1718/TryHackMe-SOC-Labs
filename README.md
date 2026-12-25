@@ -4089,3 +4089,86 @@ cat shadyshell.php
 * **Restrict Upload Directories:** Disable PHP execution inside writable upload paths (e.g., `/wp-content/uploads/`) via Apache/Nginx configuration.
 * **Monitor Web Logs for Anomalies:** Alert on suspicious User-Agents (`ashadyagent`, `curl`), bursts of `404` responses, `POST` requests to upload scripts, and query strings containing `cmd=`, `whoami`, `cat /etc/passwd`, or `wget`.
 * **Audit File Integrity:** Regularly check web roots for newly created or modified `.php` files using `find` or File Integrity Monitoring (FIM).
+
+
+
+# TryHackMe — Detecting Web DDoS Walkthrough
+
+## Overview
+Hands-on investigation of volumetric/application-layer HTTP flood activity using **Apache access log triage** and **Splunk Enterprise SPL queries**. The walkthrough covers identifying automated `curl` traffic hitting `/login`, measuring endpoint concentration and unique source IPs, spotting non-browser User-Agents, correlating `503 Service Unavailable` spikes, and verifying room completion.
+
+* **SIEM / Tooling:** Splunk Enterprise (`localhost:8000`, `index="main"`), Terminal (`cat`)
+* **Observed Log Sources:** Desktop `access.log` and `access_ddos.log` (`sourcetype=access_combined`)
+* **Room Completion:** 7 Tasks | 120 Points | 146-Day Streak
+
+---
+
+## 1. Access Log Triage — Detecting Automated Login Flooding (`access.log`)
+Inspecting `~/Desktop/access.log` distinguishes normal user browsing from scripted flooding:
+
+* **Baseline Traffic:** Legitimate `GET` requests from `192.168.1.5` (Windows Chrome/Edge) and `192.168.1.10` (Linux Firefox/128.0) across `/`, `/products/`, `/blog/`, and `/support/` with `200`, `304`, and occasional `404` responses.
+* **Anomalous Flood:** Repeated `GET /login HTTP/1.1` requests from **`203.12.23.195`** using **`curl/7.88.1`**, initially returning `200 519` before degrading into **`503 267`** responses as server capacity is exhausted.
+
+![Access log baseline and curl flood]
+<img width="1366" height="647" alt="1 1" src="https://github.com/user-attachments/assets/7af9cb4e-ad1c-49aa-8244-187936212a7a" />
+
+![Access log /login requests]
+<img width="1366" height="647" alt="1 2" src="https://github.com/user-attachments/assets/33266036-2fc6-4fcd-8a98-4226a2866de7" />
+
+![Access log transitioning to 503 responses]
+<img width="1366" height="647" alt="1 3" src="https://github.com/user-attachments/assets/6ce1bbe0-fdab-4b86-bb01-46224472d869" />
+
+---
+
+## 2. Splunk Enterprise Investigation (`index="main"`)
+Queried `2,528` indexed web events in Splunk to profile the attack surface, distributed sources, and server impact:
+
+| SPL Query | Purpose | Key Finding |
+| :--- | :--- | :--- |
+| `index="main"` | Verify ingestion & sample events | `2,528` events (`access_combined`, including `503` on `/faq`) |
+| `index="main" \| top uri` | Rank targeted endpoints | **`/search`** dominates with **`2,068` hits (`81.80%`)** |
+| `index="main" uri="/search" \| top clientip` | Identify top flood sources | `203.0.113.7` leads (`50`), followed by `.37` (`48`), `.43` (`45`), `.41` (`45`), `.40` (`44`) |
+| `index="main" \| stats dc(clientip) as unique_ips` | Measure source distribution | **`100`** unique client IPs across the index |
+| `index="main" uri="/search" \| stats dc(clientip) as unique_ips` | Measure distributed `/search` senders | **`60`** unique client IPs targeting `/search` |
+| `index="main" \| top useragent` | Spot scripted/bot clients | `Java/1.8.0_181` (`135`), `python-requests/2.25.1` (`130`), `curl` (`129`), `CustomAgent/1.0` (`129`) |
+| `index="main" \| timechart span=1s count by request` | Inspect per-second request rate | High-volume burst around `2025-09-03 13:12:22`–`13:12:29` (`span=1s` exceeded 50k row limit) |
+| `index="main" status=503 \| table _time clientip uri` | Correlate `503` outages with IPs | Burst of `503`s on `/search` from `203.0.113.x` at `13:12:31`, plus `10.10.0.x` clients on `/contact`, `/blog`, `/support` |
+
+![Splunk main index search]
+<img width="1366" height="647" alt="2 1" src="https://github.com/user-attachments/assets/d935b715-dd93-43ad-bffb-f75eecba4a20" />
+
+![Splunk top uri statistics]
+<img width="1366" height="647" alt="2 2" src="https://github.com/user-attachments/assets/94513e71-9fdf-42bd-850d-eb3336f6b3f5" />
+
+![Splunk top clientip on /search]
+<img width="1366" height="647" alt="2 3" src="https://github.com/user-attachments/assets/b0c3f28e-ed8f-4f9f-9b09-bc5906a2cbd6" />
+
+![Splunk distinct client IPs]
+<img width="1366" height="647" alt="2 4" src="https://github.com/user-attachments/assets/bbf8c970-43a8-496b-94b0-068734cab705" />
+
+![Splunk distinct IPs on /search]
+<img width="1366" height="647" alt="2 5" src="https://github.com/user-attachments/assets/9bd492e9-cbb0-4760-92d2-4cd27f7a8249" />
+
+![Splunk top useragent statistics]
+<img width="1366" height="647" alt="2 6" src="https://github.com/user-attachments/assets/e1aa7028-da8c-41e8-80b9-8de9df336181" />
+
+![Splunk timechart per second]
+<img width="1366" height="647" alt="2 7" src="https://github.com/user-attachments/assets/32f8eee7-758b-493a-9a1b-5595aba4c0c7" />
+
+![Splunk 503 status table]
+<img width="1366" height="647" alt="2 8" src="https://github.com/user-attachments/assets/3e7e0b1a-504f-4372-8269-f17894adf92d" />
+
+---
+
+## 3. Room Completion
+Completed all 7 tasks in **Detecting Web DDoS**, earning **120 points** and maintaining a **146-day streak**.
+
+![TryHackMe Detecting Web DDoS completed]
+<img width="1366" height="647" alt="3" src="https://github.com/user-attachments/assets/d019ff2a-8a52-433a-a4ad-0672c1f4a1ec" />
+
+---
+
+## Key Takeaways & Defensive Recommendations
+* **Rate Limiting & Connection Throttling:** Apply per-IP and per-URI rate limits (especially on high-cost endpoints like `/search` and `/login`) to prevent `503` exhaustion.
+* **Bot & User-Agent Controls:** Challenge or block non-browser/scripted clients (`curl`, `python-requests`, `Java`, `CustomAgent`) when they exhibit high-frequency bursts.
+* **Distributed Mitigation:** Single-IP blocks fail against multi-IP waves (`60+` IPs on `/search`); pair WAF/CDN edge defenses with SIEM alerting on `503` spikes.
