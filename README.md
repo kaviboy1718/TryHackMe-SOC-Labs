@@ -4172,3 +4172,114 @@ Completed all 7 tasks in **Detecting Web DDoS**, earning **120 points** and main
 * **Rate Limiting & Connection Throttling:** Apply per-IP and per-URI rate limits (especially on high-cost endpoints like `/search` and `/login`) to prevent `503` exhaustion.
 * **Bot & User-Agent Controls:** Challenge or block non-browser/scripted clients (`curl`, `python-requests`, `Java`, `CustomAgent`) when they exhibit high-frequency bursts.
 * **Distributed Mitigation:** Single-IP blocks fail against multi-IP waves (`60+` IPs on `/search`); pair WAF/CDN edge defenses with SIEM alerting on `503` spikes.
+
+
+
+# TryHackMe — Windows Logging for SOC Walkthrough
+
+## Overview
+Hands-on SOC investigation of Windows event logs, Sysmon telemetry, local accounts, and PowerShell command history to reconstruct an intrusion on `THM-PC`. The walkthrough covers inspecting `.evtx` files in **Event Viewer**, querying XML/EventData fields via **PowerShell ISE (`Get-WinEvent`)**, correlating DNS/network/file-creation IOCs, and auditing `ConsoleHost_history.txt` for post-exploitation activity.
+
+* **Host Investigated:** `THM-PC`
+* **Compromised User:** `THM-PC\sarah.miller`
+* **Malware / Payload:** `ckjg.exe` (downloaded from `http://gettsveriff.com/bgj3/ckjg.exe`)
+* **C2 / Infrastructure:** `193.46.217.4:7777`, `hkfasfsafg.click` (NXDOMAIN/failed `fshjaifhajfa.click`)
+* **Room Completion:** 8 Tasks | 128 Points | 147-Day Streak
+* **Tools Used:** Windows File Explorer, Event Viewer, PowerShell ISE (`Get-WinEvent`), Notepad
+
+---
+
+## 1. Windows Event Log Locations & Security Triage (`Practice-Security.evtx`)
+Located native Windows event logs under `C:\Windows\System32\winevt\Logs` and opened the saved lab captures in **Event Viewer** (`Practice-Security.evtx` — 84 total events):
+
+* **Failed Logon (Event ID `4625`):** Audit Failure from source address **`10.10.53.248`** (port `0`) on `5/17/2025 10:53:30 PM`.
+* **Successful Logon (Event ID `4624`):** Audit Success for `THM-PC\Administrator` with Logon ID **`0x183C36D`**.
+* **Account Creation (Event ID `4720`):** `Administrator` created target account **`svc_sysrestore`** (`S-1-5-21-1966530601-3185510712-10604624-1013`).
+* **Group Changes (Event ID `4732`):** Three group-management events targeting **`Remote Desktop Users`** and **`Backup Operators`** (privilege/access staging).
+
+![Windows winevt Logs folder]
+<img width="1366" height="647" alt="1 1" src="https://github.com/user-attachments/assets/b146d3a0-7aed-48b5-801c-012f8d8032eb" />
+
+![Event Viewer 4625 failed logon]
+<img width="1366" height="647" alt="2 1" src="https://github.com/user-attachments/assets/56156996-a575-42cd-8cd7-28e01850333d" />
+
+![Event Viewer 4624 Administrator logon]
+<img width="1366" height="647" alt="2 2" src="https://github.com/user-attachments/assets/d22bc746-cd64-4e6a-8f3f-f302cf346d5a" />
+
+![Event Viewer 4720 svc_sysrestore account]
+<img width="1366" height="647" alt="3 1" src="https://github.com/user-attachments/assets/d546f502-f009-40d8-90d7-415e43bcc185" />
+
+![Event Viewer 4732 Remote Desktop Users]
+<img width="1366" height="647" alt="3 2" src="https://github.com/user-attachments/assets/b8b5fe01-798a-46ab-ba44-5480c1355e4c" />
+
+![Event Viewer 4732 Backup Operators]
+<img width="1366" height="647" alt="3 3" src="https://github.com/user-attachments/assets/43f64f50-5ce3-490f-a85a-344288194b64" />
+
+---
+
+## 2. Sysmon Telemetry Analysis with PowerShell (`Practice-Sysmon.evtx`)
+Used PowerShell ISE and `Get-WinEvent` with XPath filters and XML `EventData` parsing to reconstruct `sarah.miller`'s compromise on `5/18/2025`:
+
+| Sysmon Event ID | Activity | Key Indicators |
+| :---: | :--- | :--- |
+| **1** (Process Create) | Browser & recon execution | `chrome.exe`, `elevation_service.exe`, `notepad.exe`, `WMIC.exe` (`computersystem get domain`), and `C:\Users\sarah.miller\Downloads\ckjg.exe` |
+| **15** (FileCreateStreamHash) | Download & persistence | `Zone.Identifier` showing `HostUrl=http://gettsveriff.com/bgj3/ckjg.exe`; dropped `Startup\DeleteApp.url` and temp file `cf32ce4b-cbe2-4ea3-81eb-05b892df0405.tmp` |
+| **3** (NetworkConnect) | Outbound C2 socket | `ckjg.exe` (PID `1460`) connected from `10.10.57.125:50558` to **`193.46.217.4:7777`** |
+| **22** (DnsQuery) | C2 domain resolution | Queried **`hkfasfsafg.click`** (`QueryStatus: 0` → `::ffff:193.46.217.4`) and `fshjaifhajfa.click` (`QueryStatus: 9003`) |
+
+![Sysmon Event ID 1 process table]
+<img width="1366" height="647" alt="4 1" src="https://github.com/user-attachments/assets/ce024984-3cfa-4c88-820a-cb713506e099" />
+
+![Sysmon Event ID 15 Zone.Identifier]
+<img width="1366" height="647" alt="4 2" src="https://github.com/user-attachments/assets/1f8dd5a9-97ae-4582-ac5c-8cde6df7c032" />
+
+![Sysmon Event ID 15 Startup persistence]
+<img width="1366" height="647" alt="5 1" src="https://github.com/user-attachments/assets/b790c5b4-06fe-4cd5-bc16-13efac1ccab2" />
+
+![Sysmon Event ID 3 network connection]
+<img width="1366" height="647" alt="5 2" src="https://github.com/user-attachments/assets/e73da699-8ad4-4c0d-971f-9bb76d52e41c" />
+
+![Sysmon Event ID 22 DNS queries]
+<img width="1366" height="647" alt="5 3" src="https://github.com/user-attachments/assets/c32b3110-bf83-4994-8d4b-3045c9680d25" />
+
+---
+
+## 3. Local Accounts & PowerShell History Hunting
+Enumerated local accounts and groups (`Get-LocalUser; Get-LocalGroup`), identifying enabled users `Administrator`, `thm.alex`, `thm.bob`, and `thm.charlie`.
+
+Inspecting `ConsoleHost_history.txt` (under `AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine`, created `May 18, 2025`) revealed administrative/evasion commands, including:
+* `Get-ComputerInfo`, `Get-Content notes.txt`, `rm notes.txt`
+* `Enable-ScheduledTask -TaskName "Amazon EC2 Launch - Instance Initialization"`
+* `Set-DnsClientServerAddress -InterfaceAlias "Ethernet 3" -ServerAddresses ("169.254.169.253")`
+
+Finally, checking `C:\Users\thm.bob\Documents` surfaced `defender`, `network`, `shares`, `users`, and `flag` (`THM{it_was_me!}`).
+
+![PowerShell Get-ChildItem]
+<img width="1366" height="647" alt="6 1" src="https://github.com/user-attachments/assets/4c1fd2e8-a81a-4ecc-b9ad-649a79b64980" />
+
+![Local users and groups]
+<img width="1366" height="647" alt="6 2" src="https://github.com/user-attachments/assets/cd57a71b-51ea-4fe2-b859-d365ffa74300" />
+
+![ConsoleHost_history contents]
+<img width="1366" height="647" alt="6 3" src="https://github.com/user-attachments/assets/d805e0a4-ad40-42f0-8dc2-7730569d546d" />
+
+![ConsoleHost_history properties]
+<img width="1366" height="647" alt="6 4" src="https://github.com/user-attachments/assets/82df099e-0cdb-40fa-aceb-ff9c392af4fe" />
+
+![thm.bob Documents flag]
+<img width="1366" height="647" alt="6 5" src="https://github.com/user-attachments/assets/ac01c39f-5932-460c-9c83-ac8f5748d419" />
+
+---
+
+## 4. Room Completion
+Completed all 8 tasks in **Windows Logging for SOC**, earning **128 points** and extending the streak to **147 days**.
+
+![TryHackMe Windows Logging for SOC completed]
+<img width="1366" height="647" alt="7" src="https://github.com/user-attachments/assets/30c06492-d2b4-4656-83e6-cbf7ae50c97d" />
+
+---
+
+## Key Takeaways & Defensive Recommendations
+* **Alert on High-Signal Event IDs:** Correlate `4625` spikes, `4720` new service accounts, and `4732` changes to `Remote Desktop Users` or `Backup Operators`.
+* **Enforce Application Allowlisting & Startup Monitoring:** Block unauthorized downloads (`Zone.Identifier` tracking) and monitor `Startup` folder modifications (`Sysmon 11`/`15`).
+* **Hunt DNS & Egress Anomalies:** Flag newly registered/DGA-like TLDs (`.click`), non-standard C2 ports (`7777`), and tampering with DNS client settings or scheduled tasks.
