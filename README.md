@@ -4283,3 +4283,96 @@ Completed all 8 tasks in **Windows Logging for SOC**, earning **128 points** and
 * **Alert on High-Signal Event IDs:** Correlate `4625` spikes, `4720` new service accounts, and `4732` changes to `Remote Desktop Users` or `Backup Operators`.
 * **Enforce Application Allowlisting & Startup Monitoring:** Block unauthorized downloads (`Zone.Identifier` tracking) and monitor `Startup` folder modifications (`Sysmon 11`/`15`).
 * **Hunt DNS & Egress Anomalies:** Flag newly registered/DGA-like TLDs (`.click`), non-standard C2 ports (`7777`), and tampering with DNS client settings or scheduled tasks.
+
+
+
+# TryHackMe — Windows Threat Detection 1 Walkthrough
+
+## Overview
+Hands-on SOC investigation covering three Windows incident scenarios—**RDP brute-force & access**, **phishing & masquerading**, and **removable media (USB) malware execution**—using **Event Viewer** (`.evtx` Security and Sysmon logs) and **Windows File Explorer** artifact inspection.
+
+* **Target Host:** `WIN-F89VT9IER10` (RDP case) / `THM-PC` (Phishing & USB cases)
+* **External RDP Source:** `203.205.34.107` (workstation `DESKTOP-QNBC4UU`)
+* **Room Completion:** 7 Tasks | 120 Points | 148-Day Streak
+* **Tools Used:** Event Viewer, Windows File Explorer
+
+---
+
+## 1. RDP Case — Failed & Successful Logon Triage (`RDP-Security.evtx`)
+Filtered `RDP-Security.evtx` (1,567 total events) in Event Viewer to separate brute-force noise from actual authentication:
+
+* **Failed Logons (Event ID `4625`):** 1,559 Audit Failure events, including failed attempts against `ADMINISTRATOR` (`NULL SID`, *Unknown user name or bad password*) on `WIN-F89VT9IER10` (`5/20/2025 9:59:54 AM`)[cite: 97].
+* **Successful Logons (Event ID `4624`):** 8 Audit Success events on `WIN-F89VT9IER10`, including connections from **`203.205.34.107`** (via `svchost.exe` and workstation **`DESKTOP-QNBC4UU`**)[cite: 98, 99].
+
+![Event Viewer 4625 failed ADMINISTRATOR logon]
+<img width="1366" height="647" alt="1 1" src="https://github.com/user-attachments/assets/525d2ba5-5244-466c-b9d3-fb4a1dbc5377" />
+
+![Event Viewer 4624 source IP 203.205.34.107]
+<img width="1366" height="647" alt="1 2" src="https://github.com/user-attachments/assets/a679cfc4-6137-48b4-9465-d0693ae97baf" />
+
+![Event Viewer 4624 workstation DESKTOP-QNBC4UU]
+<img width="1366" height="647" alt="1 3" src="https://github.com/user-attachments/assets/d0dc0542-66d6-4f1e-8186-6cdb31d4918b" />
+
+---
+
+## 2. Phishing Case — Masquerading, Shortcuts & Sysmon (`Phishing-Sysmon.evtx`)
+### File & Shortcut Artifacts
+* **Misleading Binary:** Executed `www.skype.com` in `Phishing Case 1`, printing a decoy browser message and `THM{misleading_extension}`[cite: 100].
+* **Malicious Shortcut (`.lnk`):** `Official Website` shortcut (*Hurry up!*) pointed to `http://wp16.hqywlqpa.thm:8000/cgi-bin/f`[cite: 101].
+* **Double Extension Payload:** `best-cat.jpg.exe` (8.00 MB) in `Phishing Case 3` masqueraded as an image[cite: 102].
+
+### Sysmon Telemetry (`Phishing-Sysmon.evtx`, 48 events)
+* **Event ID `11` / `15` (Archive Download):** `msedge.exe` downloaded `C:\Users\Administrator\Downloads\top-cats.zip:Zone.Identifier`[cite: 103].
+* **Event ID `11` (Extraction):** `Explorer.EXE` dropped `C:\Users\Administrator\Pictures\best-cat.jpg.exe`[cite: 104].
+* **Event ID `1` (Process Create):** `best-cat.jpg.exe` executed as `SYSTEM` (PID `5484`)[cite: 105].
+* **Event ID `22` (DNS Query):** Queried **`rjj.store`** (`QueryStatus: 9003`)[cite: 106].
+
+![Phishing Case 1 www.skype.com output]
+<img width="1366" height="647" alt="2 1" src="https://github.com/user-attachments/assets/da8ff9cd-aa0f-4d77-aef2-9b53155f6f3e" />
+
+![Official Website shortcut target]
+<img width="1366" height="647" alt="2 2" src="https://github.com/user-attachments/assets/5cc274ec-54af-413e-b1fb-2470e6efe90b" />
+
+![best-cat.jpg.exe properties]
+<img width="1366" height="647" alt="2 3" src="https://github.com/user-attachments/assets/85537f4f-7d51-47fe-9a43-db687e5c701c" />
+
+![Sysmon Event 11 top-cats.zip Zone.Identifier]
+<img width="1366" height="647" alt="3 1" src="https://github.com/user-attachments/assets/aec4e1b6-827e-4b68-ab3e-81b0f6682e0e" />
+
+![Sysmon Event 11 best-cat.jpg.exe created]
+<img width="1366" height="647" alt="3 2" src="https://github.com/user-attachments/assets/6a6c6226-7c9d-4c69-a108-4cb45a0ce7e9" />
+
+![Sysmon Event 1 best-cat.jpg.exe PID 5484]
+<img width="1366" height="647" alt="3 3" src="https://github.com/user-attachments/assets/4f5154f6-a58d-4d30-838d-e44cab0b8493" />
+
+![Sysmon Event 22 DNS query rjj.store]
+<img width="1366" height="647" alt="3 4" src="https://github.com/user-attachments/assets/8db49146-7f79-4871-b0c2-e0a8a971c2e6" />
+
+---
+
+## 3. USB Case — Removable Media Execution (`USB-Sysmon.evtx`)
+Inspected `USB-Sysmon.evtx` (39 events) to trace malware launched from a removable drive:
+
+* **Event ID `1` (Process Create):** Executed `"E:\Open Sandisk 4GB USB.exe"` (`CurrentDirectory: E:\`, `LogonId: 0x2700821`)[cite: 107].
+* **Event ID `11` (File Create):** Dropped secondary payload **`C:\Users\Public\Documents\winupdate.exe`** (PID `1108`)[cite: 108].
+
+![USB-Sysmon Event 1 Open Sandisk 4GB USB.exe]
+<img width="1366" height="647" alt="4 1" src="https://github.com/user-attachments/assets/997da629-64fa-48c6-8b47-2a03b7312c8e" />
+
+![USB-Sysmon Event 11 winupdate.exe]
+<img width="1366" height="647" alt="4 2" src="https://github.com/user-attachments/assets/9dd857e9-87de-4559-a6cc-97265516ca99" />
+
+---
+
+## 4. Room Completion
+Completed all 7 tasks in **Windows Threat Detection 1**, earning **120 points** and reaching a **148-day streak**[cite: 109].
+
+![TryHackMe Windows Threat Detection 1 completed]
+<img width="1366" height="647" alt="5" src="https://github.com/user-attachments/assets/ce05b6a1-d478-4180-bd42-802d0098243e" />
+
+---
+
+## Key Takeaways & Defensive Recommendations
+* **Harden RDP Exposure:** Restrict RDP behind VPN/allowlists, enforce NLA/MFA, and alert on high-volume `4625` failures followed by `4624` successes from external IPs[cite: 97, 98, 99].
+* **Block Deceptive File Types & Egress:** Enable file-extension visibility, monitor `.lnk` targets and `Zone.Identifier` streams, and block execution from removable drives (`E:\`) and `Users\Public`[cite: 100, 101, 102, 103, 107, 108].
+* **Correlate Sysmon Chains:** Pair `11`/`15` file-creation events with `1` process launches and `22` DNS queries to catch staging early[cite: 103, 104, 105, 106, 108].
