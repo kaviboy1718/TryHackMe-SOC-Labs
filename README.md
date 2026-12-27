@@ -4376,3 +4376,116 @@ Completed all 7 tasks in **Windows Threat Detection 1**, earning **120 points** 
 * **Harden RDP Exposure:** Restrict RDP behind VPN/allowlists, enforce NLA/MFA, and alert on high-volume `4625` failures followed by `4624` successes from external IPs[cite: 97, 98, 99].
 * **Block Deceptive File Types & Egress:** Enable file-extension visibility, monitor `.lnk` targets and `Zone.Identifier` streams, and block execution from removable drives (`E:\`) and `Users\Public`[cite: 100, 101, 102, 103, 107, 108].
 * **Correlate Sysmon Chains:** Pair `11`/`15` file-creation events with `1` process launches and `22` DNS queries to catch staging early[cite: 103, 104, 105, 106, 108].
+
+
+
+# TryHackMe — Windows Threat Detection 2 Walkthrough
+
+## Overview
+Hands-on SOC investigation on **`THM-DFIR-VM-2`** (Windows Server 2019 Datacenter, AWS EC2) covering local account auditing, Sysmon telemetry analysis, phishing/discovery triage, credential and SSH key exposure, info-stealer staging and exfiltration hunting, and LOLBin/HTTP download detection[cite: 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125].
+
+* **Host Investigated:** `THM-DFIR-VM-2` (`thm-dfir-vm-2\administrator`)[cite: 111, 112]
+* **Observed Malware / Artifacts:** `invoice.pdf.exe`, `stealer.exe`, `staging_58f1` / `staging_58f1.zip`[cite: 112, 119, 120]
+* **Observed External / Exfil Indicators:** `exfil.beecz.cafe` (`QueryStatus: 9003`), `collecteddata-storage-2025.s3.amazonaws.com`, `http://appsforfree.thm/trojan.exe`[cite: 116, 122, 123, 124]
+* **Room Completion:** 7 Tasks | 128 Points | 148-Day Streak[cite: 125]
+* **Tools Used:** Command Prompt, Event Viewer, PowerShell ISE (`Get-WinEvent`), Google Chrome, File Explorer[cite: 110, 111, 114, 117, 118]
+
+---
+
+## 1. Account Auditing & Native Binaries
+Started with host account and Sysmon process-creation checks:
+
+* Ran `net user administrator` in Command Prompt to confirm the built-in `Administrator` account is active, part of `Administrators`, and last logged on `12/27/2026 7:24:28 AM`[cite: 110].
+* Filtered `Microsoft-Windows-Sysmon/Operational` (Event ID `1`, 1,131 events in the initial view) in Event Viewer to inspect `C:\Windows\System32\net1.exe` (PID `4340`)[cite: 111].
+
+![net user administrator output]
+<img width="1366" height="647" alt="1 1" src="https://github.com/user-attachments/assets/b82800af-3be6-40b2-9044-7d9a6e0fe4ab" />
+
+![Sysmon Event 1 net1.exe]
+<img width="1366" height="647" alt="1 2" src="https://github.com/user-attachments/assets/c2e0561d-4a76-4b0c-881d-b6e3d3818e70" />
+
+---
+
+## 2. Phishing Discovery & Exfil Recon (`invoice.pdf.exe`)
+Executed and correlated `invoice.pdf.exe` (`Desktop\Practice\Task 3\invoice.pdf.exe`), which simulated user/host/AV discovery and exfiltration[cite: 112, 113, 114, 115, 116]:
+
+* **Event ID `1` (`whoami`):** Logged `whoami` execution from `Task 3\`[cite: 113].
+* **EDR Check Commands (`cmd.exe` / `findstr.exe`):** `Get-WinEvent` queries showed `cmd /c "tasklist /v | findstr MsSense.exe || echo No MS Defender EDR"` spawned by `invoice.pdf.exe` (PID `5536`)[cite: 114, 115].
+* **Event ID `22` (DNS Query):** Queried **`exfil.beecz.cafe`** (`QueryStatus: 9003`, PID `5536`)[cite: 116].
+
+![invoice.pdf.exe discovery output]
+<img width="1366" height="647" alt="2 1" src="https://github.com/user-attachments/assets/433f9862-722a-4700-96d1-61012407a67e" />
+
+![Sysmon Event 1 whoami]
+<img width="1366" height="647" alt="2 2" src="https://github.com/user-attachments/assets/a87e3286-ba32-4299-8da4-559deeeed10a" />
+
+![Sysmon Event 1 findstr MsSense.exe]
+<img width="1366" height="647" alt="2 3" src="https://github.com/user-attachments/assets/5622808e-205b-42a1-9a34-6a38f26b3dfa" />
+
+![Sysmon Event 1 cmd.exe parent invoice.pdf.exe]
+<img width="1366" height="647" alt="2 4" src="https://github.com/user-attachments/assets/5d0e1fc5-9f40-482c-9202-48172926985c" />
+
+![Sysmon Event 22 DNS query exfil.beecz.cafe]
+<img width="1366" height="647" alt="2 5" src="https://github.com/user-attachments/assets/89243809-6f62-4901-854b-0b561510974d" />
+---
+
+## 3. Credential & Sensitive Key Exposure
+Audited stored browser credentials and local key material:
+
+* **Chrome Password Manager:** Found saved credentials for `www.facebook.com` (`thm-superstar15930@gmail.com`)[cite: 117].
+* **SSH Key Material:** Located `thm-access-database.key` and `thm-access-database.pub` in `C:\Users\Administrator\.ssh`[cite: 118].
+
+![Chrome Password Manager entry]
+<img width="1366" height="647" alt="3 1" src="https://github.com/user-attachments/assets/834cdb51-0461-46e3-b97b-309cec426aec" />
+
+![SSH key properties in .ssh]
+<img width="1366" height="647" alt="3 2" src="https://github.com/user-attachments/assets/51bee82e-1b33-461f-8769-86fafa62b2d3" />
+
+---
+
+## 4. Info-Stealer Staging & Exfiltration Hunting (`stealer.exe`)
+Used PowerShell ISE and `Get-WinEvent` against `Microsoft-Windows-Sysmon/Operational` to trace `stealer.exe` (PID `6948`) and its child staging commands[cite: 119, 120, 121, 122]:
+
+* **Archive Creation (Event ID `1`):** `powershell.exe` (PID `1716`) ran `Compress-Archive -Force -Path $env:Temp\staging_58f1 -DestinationPath$env:Temp\staging_58f1.zip`[cite: 119].
+* **Child Staging Commands:** Correlated via `ProcessGuid` / `ParentProcessGuid`, showing `xcopy` sweeps targeting Chrome `User Data\Default`, `Downloads` (`.xlsx`, `.pdf`, `.docx`), `Desktop` (`.xlsx`, `.pdf`, `.docx`), `.ssh`, `.aws`, and `Get-Clipboard > $env:Temp\staging_58f1\clipboard.txt`[cite: 120, 121].
+* **Network & DNS Correlation (Events `3` & `22`):** Surfaced `play.googleapis.com`, `wpad`, `exfil.beecz.cafe`, `collecteddata-storage-2025.s3.amazonaws.com`, and internal EC2 endpoints (`THM-DFIR-VM-2.ap-south-1.compute.internal`)[cite: 122].
+
+![Sysmon Event 1 Compress-Archive staging_58f1]
+<img width="1366" height="647" alt="4 1" src="https://github.com/user-attachments/assets/d1feece9-ef01-4431-877e-49054c5317b4" />
+
+![PowerShell stealer child command hunting]
+<img width="1366" height="647" alt="4 2" src="https://github.com/user-attachments/assets/ca45dd8e-b563-4c2c-adf7-2cd55aa23ebf" />
+
+![PowerShell stealer script view]
+<img width="1366" height="647" alt="4 3" src="https://github.com/user-attachments/assets/017fd240-9a9a-4ec7-a15c-90a01b41ccee" />
+
+![Sysmon Event 3 and 22 exfil correlation]
+<img width="1366" height="647" alt="4 4" src="https://github.com/user-attachments/assets/5452b3f6-82fd-4cb1-b6a0-83a0b33e0583" />
+
+---
+
+## 5. Browser vs. CLI / LOLBin Downloads & Completion
+Compared downloading `http://appsforfree.thm/trojan.exe` across multiple clients[cite: 123, 124]:
+
+* **Chrome Browser:** Returned `THM{just_use_web_browser}`[cite: 123].
+* **`curl.exe`:** Returned `THM{curl_is_cool}`[cite: 124].
+* **`certutil.exe -urlcache -f`:** LOLBin download/hex dump showed `THM{abusing_certutil}`[cite: 124].
+* **`Invoke-WebRequest`:** Returned `200 OK` with `THM{power_of_powershell}`[cite: 124].
+
+Completed all 7 tasks in **Windows Threat Detection 2**, earning **128 points** and reaching a **148-day streak**[cite: 125].
+
+![Chrome trojan.exe response]
+<img width="1366" height="647" alt="5 1" src="https://github.com/user-attachments/assets/e203e194-0c19-4096-8735-cc20f9a7561c" />
+
+![curl, certutil, and Invoke-WebRequest outputs]
+<img width="1366" height="647" alt="5 2" src="https://github.com/user-attachments/assets/7b64f309-35af-4e3c-9309-b29b022951b6" />
+
+![TryHackMe Windows Threat Detection 2 completed]
+<img width="1366" height="647" alt="6" src="https://github.com/user-attachments/assets/106d108a-71e2-4bcc-ab3b-a96cbb80f843" />
+
+---
+
+## Key Takeaways & Defensive Recommendations
+* **Alert on Staging & Collection Chains:** Monitor `Compress-Archive`, `xcopy` sweeps into `%TEMP%`, and access to `.ssh`, `.aws`, and browser credential stores[cite: 117, 118, 119, 120, 121].
+* **Harden LOLBins & Egress:** Restrict `certutil.exe` network downloads, monitor `Invoke-WebRequest` / `curl` from script hosts, and alert on DNS queries to suspicious S3 buckets or newly observed exfil domains[cite: 122, 124].
+* **Protect Local Secrets:** Move secrets out of plaintext browser managers and audit `.ssh` permissions regularly[cite: 117, 118].
