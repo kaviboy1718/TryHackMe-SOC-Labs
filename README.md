@@ -4489,3 +4489,106 @@ Completed all 7 tasks in **Windows Threat Detection 2**, earning **128 points** 
 * **Alert on Staging & Collection Chains:** Monitor `Compress-Archive`, `xcopy` sweeps into `%TEMP%`, and access to `.ssh`, `.aws`, and browser credential stores[cite: 117, 118, 119, 120, 121].
 * **Harden LOLBins & Egress:** Restrict `certutil.exe` network downloads, monitor `Invoke-WebRequest` / `curl` from script hosts, and alert on DNS queries to suspicious S3 buckets or newly observed exfil domains[cite: 122, 124].
 * **Protect Local Secrets:** Move secrets out of plaintext browser managers and audit `.ssh` permissions regularly[cite: 117, 118].
+
+
+
+# TryHackMe — Windows Threat Detection 3 Walkthrough
+
+## Overview
+Hands-on SOC investigation on **`THM-DFIR-VM-3`** covering phishing archive/DNS triage, account creation and privilege escalation, service/scheduled-task/parent-process persistence, Startup folder and Run-key hunting, and post-reboot verification using **Event Viewer** and **PowerShell ISE (`Get-WinEvent`)**.
+
+* **Host Investigated:** `THM-DFIR-VM-3` (`THM-DFIR-VM-3\Administrator`)
+* **Observed Artifacts & Persistence:** `URGENT!.zip` / `URGENT!.lnk`, `update.exe`, `support`, `Data Protection Service` (`nessie.exe`), `\AmazonSync`, `troy.exe`, `odin.cmd`, `kitten.exe` (`HKU\...\Run\Basket`)
+* **Observed External Infrastructure:** `route.m365officesync.workers.dev` (`QueryStatus: 9003`)
+* **Room Completion:** 7 Tasks | 112 Points | 149-Day Streak
+* **Tools Used:** Event Viewer, PowerShell ISE (`Get-WinEvent`), Remote Desktop Connection
+
+---
+
+## 1. Phishing Archive & DNS Triage (`Sysmon.evtx`)
+Inspected `Sysmon.evtx` (23 events) in Event Viewer and correlated via PowerShell ISE XML `EventData` parsing:
+
+* **Event ID `15` (Zone.Identifier):** `Explorer.EXE` created `C:\Users\Administrator\Downloads\URGENT!\URGENT!.lnk:Zone.Identifier` with `ReferrerUrl=C:\Users\Administrator\Downloads\URGENT!.zip`.
+* **Event ID `22` (DNS Query):** `C:\Users\Administrator\AppData\Roaming\update.exe` (PID `4340`) queried **`route.m365officesync.workers.dev`** (`QueryStatus: 9003`).
+
+![Sysmon Event 15 URGENT!.lnk Zone.Identifier]
+<img width="1366" height="768" alt="1 1" src="https://github.com/user-attachments/assets/ca88793f-2cff-487a-b792-f74ddab386bb" />
+
+![Sysmon Event 22 update.exe DNS query]
+<img width="1366" height="768" alt="1 2" src="https://github.com/user-attachments/assets/18e1e4ea-83a3-46b0-9285-b146afa2b461" />
+
+![PowerShell Get-WinEvent XML DNS check]
+<img width="1366" height="768" alt="1 3" src="https://github.com/user-attachments/assets/c23ddbe7-a34c-4f24-be38-585216c81631" />
+
+---
+
+## 2. Account Creation & Privilege Escalation (`Task 3\Security.evtx`)
+Reviewed `Task 3\Security.evtx` (31 events) for unauthorized access and backdoor accounts:
+
+* **Event ID `4625` (Failed Logons):** 6 Audit Failure events (Logon Type `3`, `NULL SID`).
+* **Event ID `4720` (Account Created):** `Administrator` created **`THM-DFIR-VM-3\support`** (`7/2/2025 9:01:38 PM`).
+* **Event ID `4732` (Group Addition):** Added `THM-DFIR-VM-3\support` to **`BUILTIN\Administrators`** (`7/2/2025 9:02:29 PM`).
+
+![Security 4625 failed network logons]
+<img width="1366" height="768" alt="2 1" src="https://github.com/user-attachments/assets/798b8e1d-4bd4-416b-a4cf-b139b529e87a" />
+
+![Security 4720 support account created]
+<img width="1366" height="768" alt="2 2" src="https://github.com/user-attachments/assets/6d3fabae-590b-433f-919f-0cf623579c0b" />
+
+![Security 4732 support added to Administrators]
+<img width="1366" height="768" alt="2 3" src="https://github.com/user-attachments/assets/c819ace9-6863-4fea-9bf9-43554bee560a" />
+
+---
+
+## 3. Services, Scheduled Tasks & Parent Spoofing (`Task 4\Security (All Time).evtx`)
+Audited `Task 4\Security (All Time).evtx` (20 events) and validated parent-commandline checks:
+
+* **Event ID `4697` (Service Installed):** `Data Protection Service` pointing to `C:\Windows\Help\nessie.exe`.
+* **Event ID `4698` (Scheduled Task):** `\AmazonSync` configured with a `BootTrigger`.
+* **Parent Commandline Check:** Running `C:\Program Files\Common Files\troy.exe` with `"C:\Windows\System32\svchost.exe -k netsvcs -p -s Schedule"` returned `THM{c2_is_on_schedule!}`.
+
+![Security 4697 Data Protection Service]
+<img width="1366" height="768" alt="3 1" src="https://github.com/user-attachments/assets/298add6c-4d96-4731-af77-833ab0ba2404" />
+
+![Security 4698 AmazonSync scheduled task]
+<img width="1366" height="768" alt="3 2" src="https://github.com/user-attachments/assets/d9ea77be-4e65-4c0f-bda1-11c6654683c3" />
+
+![troy.exe parent commandline flag]
+<img width="1366" height="768" alt="3 3" src="https://github.com/user-attachments/assets/03c459a8-0a02-4a26-b293-d0bd09b6dd6a" />
+
+---
+
+## 4. Post-Reboot Persistence Hunting (`Sysmon (After Reboot)` & `Task 5`)
+Investigated post-reboot telemetry (69 events) and Startup/Registry persistence:
+
+* **Event ID `1` (Process Create):** Confirmed `ParentImage: C:\Windows\explorer.exe` (PID `4312`).
+* **Startup Folder Persistence:** Found `odin.cmd` (392 bytes) in `AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup`.
+* **Registry Run Key (Event ID `13`, `T1060,RunKey`):** `reg.exe` (PID `5200`) set `HKU\S-1-5-21-1966530601-3185510712-10604624-500\Software\Microsoft\Windows\CurrentVersion\Run\Basket` to `C:\Users\Public\kitten.exe`.
+* **Validation:** Running `C:\Users\Public\kitten.exe` with `Basket` returned `THM{persisting_in_basket!}`.
+
+![Sysmon After Reboot Event 1 explorer.exe]
+<img width="1366" height="768" alt="4 1" src="https://github.com/user-attachments/assets/af6e893b-f589-4dcb-bb27-2ff8572dc2e4" />
+
+![Startup folder odin.cmd]
+<img width="1366" height="768" alt="4 2" src="https://github.com/user-attachments/assets/cbc7d4ef-55ad-45af-8e3b-7eba8515addf" />
+
+![Sysmon Event 13 Run key Basket]
+<img width="1366" height="768" alt="4 3" src="https://github.com/user-attachments/assets/1e6efd70-5417-4950-840d-c0447246ff0f" />
+
+![kitten.exe Run key validation flag]
+<img width="1366" height="768" alt="4 4" src="https://github.com/user-attachments/assets/1cd60cc7-2597-4f6e-9b2a-f84422bdc7b1" />
+
+---
+
+## 5. Room Completion
+Completed all 7 tasks in **Windows Threat Detection 3**, earning **112 points** and reaching a **149-day streak**.
+
+![TryHackMe Windows Threat Detection 3 completed]
+<img width="1366" height="647" alt="5" src="https://github.com/user-attachments/assets/55c19dc4-95b5-4aee-a019-87b68a6d1bd8" />
+
+---
+
+## Key Takeaways & Defensive Recommendations
+* **Alert on Identity & Group Escalation:** Immediately investigate `4720` account creation followed by `4732` additions to `Administrators`, especially alongside `4625` bursts.
+* **Monitor Persistence Surfaces:** Track `4697` services, `4698` scheduled tasks, `Startup` scripts, and `Sysmon 13` `Run`/`RunOnce` registry modifications.
+* **Correlate LNK & DNS Chains:** Pair `Zone.Identifier` (`15`) and `AppData\Roaming` binaries with `22` DNS queries to worker/CDN-hosted C2 domains.
