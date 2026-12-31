@@ -4592,3 +4592,123 @@ Completed all 7 tasks in **Windows Threat Detection 3**, earning **112 points** 
 * **Alert on Identity & Group Escalation:** Immediately investigate `4720` account creation followed by `4732` additions to `Administrators`, especially alongside `4625` bursts.
 * **Monitor Persistence Surfaces:** Track `4697` services, `4698` scheduled tasks, `Startup` scripts, and `Sysmon 13` `Run`/`RunOnce` registry modifications.
 * **Correlate LNK & DNS Chains:** Pair `Zone.Identifier` (`15`) and `AppData\Roaming` binaries with `22` DNS queries to worker/CDN-hosted C2 domains.
+
+
+
+# TryHackMe — Linux Logging for SOC Walkthrough
+
+## Overview
+Hands-on SOC investigation on **`thm-vm`** exploring Linux logging fundamentals, `/var/log/syslog`, `/var/log/auth.log`, shell history, package installation records (`/var/log/dpkg.log`), and **auditd** telemetry (`/var/log/audit/audit.log` via `ausearch` and `grep`) to reconstruct suspicious SSH activity, privilege escalation, secret access, and network-scanner deployment.
+
+* **Host Investigated:** `thm-vm` (`ubuntu` / `root`)
+* **Suspicious Activity:** SSH brute-force attempts from `10.14.94.82`, account `xerxes` added to `sudo`, unauthorized read of `/secret.thm`, and `naabu` port-scanner deployment against `192.168.50.0/24`
+* **Room Completion:** 7 Tasks | 88 Points | 151-Day Streak
+* **Tools Used:** `cat`, `grep`, `ls`, `history`, `ausearch`, `auditd`[cite: 94, 95, 96, 103, 104, 105, 106, 107, 109, 111, 112, 113]
+
+---
+
+## 1. `/var/log/` & System Logs (`syslog`)
+Enumerated the `/var/log/` directory and inspected system events in `/var/log/syslog`:
+
+* **Cron & System Services:** Filtered `CRON` jobs (`debian-sa1`, `run-parts --report /etc/cron.hourly`) and checked `amazon-ssm-agent` errors.
+* **Cross-Log Search:** Ran `grep -R -E "auth|login|session" /var/log`, surfacing package/session entries in `/var/log/dist-upgrade/apt-term.log`.
+* **Time Sync & Kernel Security:** Located `systemd-timesyncd` contacting `185.125.190.58:123` (`ntp.ubuntu.com`) and confirmed Yama LSM initialization (`Yama: becoming mindful.`)[cite: 94, 95, 96, 97, 98, 99, 100].
+
+![syslog head output]
+<img width="1366" height="647" alt="1 1" src="https://github.com/user-attachments/assets/9d9e9275-a8c8-4408-b6bd-3ea03fdc7c80" />
+
+![syslog grep CRON]
+<img width="1366" height="647" alt="1 2" src="https://github.com/user-attachments/assets/74801c80-ac21-44bd-a4b9-6a3bb71c7a8b" />
+
+![ls -l /var/log/]
+<img width="1366" height="647" alt="1 3" src="https://github.com/user-attachments/assets/eddf799c-a364-4697-bd59-6c6631c9e96f" />
+
+![Recursive grep command]
+<img width="1366" height="647" alt="1 4" src="https://github.com/user-attachments/assets/0fd9ec19-cdc9-4e40-98ed-c84dd60d5dba" />
+
+![Recursive grep apt-term.log hits]
+<img width="1366" height="647" alt="1 5" src="https://github.com/user-attachments/assets/905be679-868a-4452-9ecf-1015a1d419e7" />
+
+![syslog timesync ntp.ubuntu.com]
+<img width="1366" height="647" alt="1 6" src="https://github.com/user-attachments/assets/e5f896a2-e352-4985-812b-97ed6eae494e" />
+
+![syslog yama becoming mindful]
+<img width="1366" height="647" alt="1 7" src="https://github.com/user-attachments/assets/ae3a5ff6-36c5-4301-a669-a9bc9621be88" />
+
+---
+
+## 2. Authentication, SSH & Account Management (`auth.log`)
+Filtered `/var/log/auth.log` to trace session lifecycles, SSH access, privilege escalation, and `sudo` usage:
+
+* **Sessions & SSH Brute-Force:** Reviewed `session opened`/`closed` entries and `sshd` events—identifying failed password attempts from **`10.14.94.82`** targeting `root`, `admin`, and `support`, alongside accepted key/password logins.
+* **Account Creation & Escalation:** Found `useradd` creating **`xerxes`** (`UID=1001`, `GID=1001`, `/bin/sh`) and `usermod` adding `xerxes` to the **`sudo`** group.
+* **`sudo` Commands:** Extracted `COMMAND=` lines showing repeated `/usr/bin/su` invocations and `/usr/bin/apt install zip unzip`[cite: 101, 102, 103, 104].
+
+![auth.log session opened and closed]
+<img width="1366" height="647" alt="2 1" src="https://github.com/user-attachments/assets/3d938222-f0d4-4937-bf02-c4db8144007d" />
+
+![auth.log sshd accepted and failed]
+<img width="1366" height="647" alt="2 2" src="https://github.com/user-attachments/assets/6a566081-ce5f-42de-a1a6-092552ad6cae" />
+
+![auth.log useradd and usermod xerxes]
+<img width="1366" height="647" alt="2 3" src="https://github.com/user-attachments/assets/ae3fed4b-beee-445b-b453-d031b37e64b8" />
+
+![auth.log sudo COMMAND entries]
+<img width="1366" height="647" alt="2 4" src="https://github.com/user-attachments/assets/42fc54eb-eb64-44da-8137-f55804ebda92" />
+
+---
+
+## 3. Shell History & Package Logs (`dpkg.log`)
+* **Command History:** Inspected `/home/ubuntu/.bash_history` and `history`, revealing `sudo su`, `sudo apt install zip unzip`, `echo "THM{note_to_remember}" >> notes.txt`, `apt install auditd`, and edits to `/etc/audit/rules.d/audit.rules`[cite: 105].
+* **Package Version:** Filtered `/var/log/dpkg.log` for `unzip`, confirming version **`6.0-28ubuntu4.1`** was installed on `2025-08-12 16:41:25`[cite: 106].
+
+![bash_history and history output]
+<img width="1366" height="647" alt="3 1" src="https://github.com/user-attachments/assets/5f1bfabf-be7f-47b8-97c5-e128d4d0a87d" />
+
+![dpkg.log unzip version]
+<img width="1366" height="647" alt="3 2" src="https://github.com/user-attachments/assets/3643ecd7-827c-4f1b-b9a0-d17ca8f0c6fd" />
+
+---
+
+## 4. `auditd` Investigation (`ausearch` & `/var/log/audit/audit.log`)
+Queried custom `auditd` rule keys (`proc_wget`, `file_sshconf`, `file_thmsecret`) and raw audit logs to reconstruct post-compromise activity:
+
+| Audit Key / Search | Findings |
+| :--- | :--- |
+| `ausearch -i -k proc_wget` | Benign `motd.ubuntu.com` checks plus download of **`naabu_2.3.5_linux_amd64.zip`** to `/tmp/naabu.zip` (`2025-08-13 18:29:14`) |
+| `ausearch -i -k file_sshconf` | Rule registration (`op=add_rule`) for `file_sshconf` via `auditctl` |
+| `ausearch -i -k file_thmsecret` | `cat /secret.thm` executed by `auid=ubuntu` (`uid=root`, `tty=pts1`) at **`08/13/25 18:36:54`** |
+| `grep -i naabu /var/log/audit/audit.log` | Full chain: `wget` → `unzip naabu.zip` → `chmod +x naabu` → `./naabu -host 192.168.50.0/24 -top-ports 100`[cite: 107, 108, 109, 110, 111, 112] |
+
+![ausearch proc_wget]
+<img width="1366" height="647" alt="4 1" src="https://github.com/user-attachments/assets/9929c053-0acd-4228-8291-4e77ae5d25c3" />
+
+![ausearch file_sshconf]
+<img width="1366" height="647" alt="4 2" src="https://github.com/user-attachments/assets/d6d33cbf-9b21-4fb7-a2ea-062727ab1fe1" />
+
+![ausearch file_thmsecret]
+<img width="1366" height="647" alt="4 3" src="https://github.com/user-attachments/assets/609896d8-57b9-4341-a2f7-76aa3187f5cc" />
+
+![ausearch proc_wget view]
+<img width="1366" height="647" alt="4 4" src="https://github.com/user-attachments/assets/5e132d54-b524-46d5-a1f4-70ba0c7ac461" />
+
+![ausearch proc_wget naabu download]
+<img width="1366" height="647" alt="4 5" src="https://github.com/user-attachments/assets/be37accf-3650-4e51-b573-7c3f7cfba897" />
+
+![audit.log naabu scan command]
+<img width="1366" height="647" alt="4 6" src="https://github.com/user-attachments/assets/8c3a7d8a-4b8a-43cb-be64-1165433bfa16" />
+
+---
+
+## 5. Room Completion
+Completed all 7 tasks in **Linux Logging for SOC**, earning **88 points** and extending the streak to **151 days**[cite: 113].
+
+![TryHackMe Linux Logging for SOC completed]
+<img width="1366" height="647" alt="5" src="https://github.com/user-attachments/assets/ea665fe7-d56f-4537-9a4d-8cc79becc716" />
+
+---
+
+## Key Takeaways & Defensive Recommendations
+* **Alert on SSH & Privilege Changes:** Monitor `auth.log` for repeated `Failed password` bursts from single IPs, unexpected `useradd`/`usermod` additions to `sudo`, and repeated `sudo su` escalations[cite: 102, 103, 104].
+* **Correlate `auditd` Rules:** Track execution of downloaders (`wget`/`curl`), access to sensitive files (`/secret.thm`, `sshd_config`), and staging/scanning tools dropped in `/tmp`[cite: 107, 108, 109, 111, 112].
+* **Preserve Shell & Package Visibility:** Centralize logs off-host so attackers cannot clear `.bash_history`, `auth.log`, or `dpkg.log` to hide tool installation[cite: 105, 106].
