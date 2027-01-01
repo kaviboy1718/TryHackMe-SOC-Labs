@@ -4712,3 +4712,94 @@ Completed all 7 tasks in **Linux Logging for SOC**, earning **88 points** and ex
 * **Alert on SSH & Privilege Changes:** Monitor `auth.log` for repeated `Failed password` bursts from single IPs, unexpected `useradd`/`usermod` additions to `sudo`, and repeated `sudo su` escalations[cite: 102, 103, 104].
 * **Correlate `auditd` Rules:** Track execution of downloaders (`wget`/`curl`), access to sensitive files (`/secret.thm`, `sshd_config`), and staging/scanning tools dropped in `/tmp`[cite: 107, 108, 109, 111, 112].
 * **Preserve Shell & Package Visibility:** Centralize logs off-host so attackers cannot clear `.bash_history`, `auth.log`, or `dpkg.log` to hide tool installation[cite: 105, 106].
+
+
+
+# TryHackMe — Linux Threat Detection 1 Walkthrough
+
+## Overview
+Hands-on SOC investigation on **`thm-vm`** covering SSH authentication auditing in `/var/log/auth.log`, web command-injection triage in `/var/log/nginx/access.log`, source-code review of `/opt/trypingme/main.py`, and process-tree reconstruction using **auditd** (`ausearch`).
+
+* **Host Investigated:** `thm-vm` (`ubuntu` / `root`)
+* **Notable Indicators:** Failed SSH attempts starting from `197.39.195.136`, root password login from `91.224.92.79`, command-injection payloads on `/ping?host=` from `10.14.105.255` (including a reverse shell attempt to `10.14.105.255:1337`)
+* **Room Completion:** 7 Tasks | 96 Points | 152-Day Streak
+* **Tools Used:** `cat`, `grep`, `ausearch`, `auditd`
+
+---
+
+## 1. SSH Daemon & Accepted Logins (`auth.log`)
+Reviewed `sshd` activity in `/var/log/auth.log` and filtered for accepted `ubuntu` sessions:
+
+* Confirmed publickey logins from `10.9.254.186` and `10.14.105.255`.
+* Tracked session open/close events and daemon restarts.
+
+![sshd logs in auth.log]
+<img width="1366" height="647" alt="1 1" src="https://github.com/user-attachments/assets/c1017874-60cf-4067-8d07-5b5e668292ca" />)
+
+![Accepted ubuntu sessions]
+<img width="1366" height="647" alt="1 2" src="https://github.com/user-attachments/assets/11cc4d31-d9b9-428c-9feb-08cae05dc675" />
+---
+
+## 2. Brute-Force & Root Access Analysis
+Correlated failed and successful authentication attempts across `/var/log/auth.log`:
+
+* **All Accepted Entries:** Spotted publickey sessions alongside `Accepted password for root from 91.224.92.79 port 51555 ssh2`.
+* **First Failed Password:** `2025-08-21T16:34:04` for `root` from `197.39.195.136`.
+* **Targeted Accounts:** Extracted unique failed usernames (`root`, `roy`, `sol`, `user`).
+
+![Accepted entries including root]
+<img width="1366" height="647" alt="2 1" src="https://github.com/user-attachments/assets/8f103e8f-b2df-4f49-8e5a-11ea40b2d222" />
+
+![First failed password entry]
+<img width="1366" height="647" alt="2 2" src="https://github.com/user-attachments/assets/5e5fa4f6-bdaa-4ce1-b4cb-ad4b724318ef" />
+
+![Unique failed usernames]
+<img width="1366" height="647" alt="2 3" src="https://github.com/user-attachments/assets/3a868a3b-3311-42f2-a442-65f6e52063c4" />
+
+![Accepted password for root]<img width="1366" height="647" alt="2 4" src="https://github.com/user-attachments/assets/b77ce152-1a02-4496-a1a0-a7b259994126" />
+
+---
+
+## 3. Web Command Injection & Source Review (`nginx` & `main.py`)
+Investigated `/var/log/nginx/access.log` for exploitation of the `/ping` endpoint:
+
+* Observed probing and command injection (`;whoami`, `;ls`, `;pwd`, `;cat+/opt/trypingme/main.py`) from `10.14.105.255`, followed by a URL-encoded Python reverse-shell payload targeting `10.14.105.255:1337`.
+* Inspected `/opt/trypingme/main.py` (FastAPI `TryPingMe` app) and confirmed unsanitized `subprocess.check_output(cmd, shell=True)` plus comment marker `THM{i_am_vulnerable!}`.
+
+![nginx access.log exploitation]
+<img width="1366" height="647" alt="3 1" src="https://github.com/user-attachments/assets/06e7bc18-cd38-4914-b374-d89a33bed0e1" />
+
+![Highlighted main.py path in access.log]
+<img width="1366" height="647" alt="3 2" src="https://github.com/user-attachments/assets/22a61e60-f146-4be8-b18d-871701dedb24" />
+
+![Vulnerable ping handler in main.py]
+<img width="1366" height="647" alt="3 3" src="https://github.com/user-attachments/assets/35e600a9-9f8e-49a9-9ffd-adc27ee99574" />
+
+---
+
+## 4. Process-Tree Reconstruction (`ausearch`)
+After elevating with `sudo su`, traced the injected command execution chain using `auditd`:
+
+| Query | PID / PPID | Finding |
+| :--- | :--- | :--- |
+| `ausearch -i -x whoami` | PID `1020`, PPID `1018` | `/usr/bin/whoami` executed in `/opt/trypingme` |
+| `ausearch -i --pid 1018` | PID `1018`, PPID `577` | `/bin/sh -c ping -c 2 ;whoami` |
+| `ausearch -i --pid 577` | PID `577`, PPID `1` | `/usr/bin/python3 /opt/trypingme/main.py` |
+
+![ausearch process chain]
+<img width="1366" height="647" alt="4 1" src="https://github.com/user-attachments/assets/26097983-e846-45e6-9a62-0142d93effd8" />
+---
+
+## 5. Room Completion
+Completed all 7 tasks in **Linux Threat Detection 1**, earning **96 points** and extending the streak to **152 days**.
+
+![TryHackMe Linux Threat Detection 1 completed]
+<img width="1366" height="647" alt="5" src="https://github.com/user-attachments/assets/cafa304f-4cbb-42b1-9bef-a23211fd682b" />
+
+---
+
+## Key Takeaways & Defensive Recommendations
+* **Eliminate Shell Command Injection:** Replace `shell=True` and string-interpolated `ping` calls with strict IP/hostname validation and parameterized execution.
+* **Harden SSH & Root Access:** Disable password authentication for `root`, enforce key-based auth, and alert on `Accepted password` logins from external IPs.
+* **Maintain `auditd` Execve Visibility:** Keep `exec` auditing enabled so web-spawned shells (`dash`/`sh`) and child binaries (`whoami`, interpreters) can be tied back to parent service PIDs.
+````[cite: 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107]
